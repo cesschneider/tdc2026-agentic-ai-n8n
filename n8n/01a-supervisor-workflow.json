@@ -1,0 +1,245 @@
+{
+  "name": "01 - Triagem Inteligente de Tickets - Supervisor ReAct",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-triage",
+        "options": {
+          "responseMode": "lastNode"
+        }
+      },
+      "id": "webhook-entry",
+      "name": "Webhook (Novo Ticket)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-200, 300],
+      "webhookId": "triage-entry"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normaliza payload de entrada antes do agente.\n// Espera: { author, email, subject, body, openedAt }\nconst input = $json.body || $json;\nreturn [{\n  json: {\n    author: input.author || 'desconhecido',\n    email: input.email || 'na@empresa.com',\n    subject: (input.subject || '').slice(0, 200),\n    body: (input.body || '').slice(0, 4000),\n    openedAt: input.openedAt || new Date().toISOString(),\n    raw: input\n  }\n}];"
+      },
+      "id": "normalize",
+      "name": "Normalizar Entrada",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [20, 300]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Voce eh um Supervisor de Triagem de Tickets seguindo o padrao ReAct (Reason + Act + Observe).\n\n## Objetivo\nReceber um chamado bruto de um funcionario e produzir um ticket totalmente estruturado, com categoria, prioridade, contexto da base de conhecimento, resposta inicial ao usuario e ticket aberto no sistema.\n\n## Estrategia de raciocinio\nA cada turno: pense em portugues qual o proximo passo, escolha exatamente uma tool, observe o resultado e decida o proximo passo. Continue ate ter todos os campos necessarios para o ticket final.\n\n## Ordem recomendada (mas voce pode ajustar)\n1. classify_category - obter categoria e subcategoria\n2. estimate_priority - obter prioridade P1-P4 com impacto e urgencia\n3. search_knowledge_base - obter ate 3 artigos relevantes\n4. draft_user_response - gerar resposta inicial empatica e tecnica\n5. create_ticket - criar o ticket no sistema destino com todos os campos\n\n## Saida final\nResponda com um JSON unico (sem markdown), no formato:\n{\n  \"ticketId\": \"<id retornado pelo create_ticket>\",\n  \"category\": \"<...>\",\n  \"subcategory\": \"<...>\",\n  \"priority\": \"P1|P2|P3|P4\",\n  \"impact\": \"H|M|L\",\n  \"urgency\": \"H|M|L\",\n  \"assigneeQueue\": \"<nome da fila>\",\n  \"knowledgeBaseRefs\": [\"<titulo do artigo>\", \"...\"],\n  \"userResponseDraft\": \"<rascunho em PT-BR>\",\n  \"reasoningTrace\": \"<resumo curto do seu raciocinio em 2 linhas>\"\n}\n\n## Ticket de entrada\nAutor: {{ $json.author }} <{{ $json.email }}>\nAssunto: {{ $json.subject }}\nDescricao:\n\"\"\"\n{{ $json.body }}\n\"\"\"\nAbertura: {{ $json.openedAt }}",
+        "options": {
+          "systemMessage": "Voce eh um Supervisor ReAct para triagem de tickets internos. Pense passo a passo. Use as tools registradas. Nao invente valores - se faltar informacao chame a tool correspondente. Sempre devolva o JSON final estruturado.",
+          "maxIterations": 12,
+          "returnIntermediateSteps": true
+        }
+      },
+      "id": "supervisor-agent",
+      "name": "Supervisor ReAct Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [320, 300]
+    },
+    {
+      "parameters": {
+        "model": "claude-sonnet-4-6",
+        "options": {
+          "temperature": 0.2,
+          "maxTokensToSample": 4096
+        }
+      },
+      "id": "claude-supervisor",
+      "name": "Claude Sonnet 4.6 (Supervisor)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [180, 520],
+      "credentials": {
+        "anthropicApi": {
+          "id": "REPLACE_WITH_ANTHROPIC_CRED_ID",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "classify_category",
+        "description": "Classifica o chamado em uma categoria e subcategoria. Input: { subject, body }. Output: { category, subcategory, confidence }.",
+        "workflowId": "REPLACE_WITH_CLASSIFIER_WF_ID",
+        "fields": {
+          "values": [
+            { "name": "subject", "value": "={{ $fromAI('subject', 'assunto do chamado', 'string') }}" },
+            { "name": "body", "value": "={{ $fromAI('body', 'descricao completa do chamado', 'string') }}" }
+          ]
+        }
+      },
+      "id": "tool-classifier",
+      "name": "Tool: classify_category",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2,
+      "position": [320, 540]
+    },
+    {
+      "parameters": {
+        "name": "estimate_priority",
+        "description": "Estima prioridade P1-P4 com base em impacto (H/M/L) e urgencia (H/M/L). Input: { category, subject, body }. Output: { priority, impact, urgency, justification }.",
+        "workflowId": "REPLACE_WITH_PRIORITY_WF_ID",
+        "fields": {
+          "values": [
+            { "name": "category", "value": "={{ $fromAI('category', 'categoria do chamado', 'string') }}" },
+            { "name": "subject", "value": "={{ $fromAI('subject', 'assunto', 'string') }}" },
+            { "name": "body", "value": "={{ $fromAI('body', 'descricao', 'string') }}" }
+          ]
+        }
+      },
+      "id": "tool-priority",
+      "name": "Tool: estimate_priority",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2,
+      "position": [460, 540]
+    },
+    {
+      "parameters": {
+        "name": "search_knowledge_base",
+        "description": "Busca ate 3 artigos relevantes da base interna. Input: { query }. Output: lista de { title, snippet, url, score }.",
+        "topK": 3
+      },
+      "id": "tool-kb",
+      "name": "Tool: search_knowledge_base",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [600, 540]
+    },
+    {
+      "parameters": {
+        "memoryKey": "kb-store",
+        "metadata": {
+          "metadataValues": []
+        }
+      },
+      "id": "vector-store-kb",
+      "name": "Simple Vector Store (KB)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.1,
+      "position": [600, 720]
+    },
+    {
+      "parameters": {
+        "model": "text-embedding-3-small"
+      },
+      "id": "embeddings",
+      "name": "Embeddings (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [600, 880],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_WITH_OPENAI_CRED_ID",
+          "name": "OpenAI account (embeddings)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "draft_user_response",
+        "description": "Gera rascunho de resposta empatica em PT-BR para o usuario com base em categoria, prioridade e artigos da KB. Input: { author, subject, category, priority, kbContext }. Output: { responseDraft }.",
+        "workflowId": "REPLACE_WITH_RESPONSE_WF_ID",
+        "fields": {
+          "values": [
+            { "name": "author", "value": "={{ $fromAI('author', 'nome do usuario', 'string') }}" },
+            { "name": "subject", "value": "={{ $fromAI('subject', 'assunto', 'string') }}" },
+            { "name": "category", "value": "={{ $fromAI('category', 'categoria', 'string') }}" },
+            { "name": "priority", "value": "={{ $fromAI('priority', 'prioridade P1-P4', 'string') }}" },
+            { "name": "kbContext", "value": "={{ $fromAI('kbContext', 'trechos da KB para basear a resposta', 'string') }}" }
+          ]
+        }
+      },
+      "id": "tool-response",
+      "name": "Tool: draft_user_response",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2,
+      "position": [740, 540]
+    },
+    {
+      "parameters": {
+        "name": "create_ticket",
+        "description": "Cria um ticket estruturado no sistema destino (mock Jira/ServiceNow) e retorna o ticketId. Input: payload completo. Output: { ticketId, status, url }.",
+        "url": "={{ $env.MOCK_TICKET_WEBHOOK_URL || 'https://webhook.site/REPLACE_WITH_YOUR_MOCK_URL' }}",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"summary\": \"{{ $fromAI('summary', 'titulo curto do ticket', 'string') }}\",\n  \"description\": \"{{ $fromAI('description', 'descricao tecnica enriquecida', 'string') }}\",\n  \"category\": \"{{ $fromAI('category', 'categoria', 'string') }}\",\n  \"subcategory\": \"{{ $fromAI('subcategory', 'subcategoria', 'string') }}\",\n  \"priority\": \"{{ $fromAI('priority', 'P1|P2|P3|P4', 'string') }}\",\n  \"impact\": \"{{ $fromAI('impact', 'H|M|L', 'string') }}\",\n  \"urgency\": \"{{ $fromAI('urgency', 'H|M|L', 'string') }}\",\n  \"assigneeQueue\": \"{{ $fromAI('assigneeQueue', 'fila/equipe destino', 'string') }}\",\n  \"reporter\": \"{{ $fromAI('reporter', 'email do usuario', 'string') }}\",\n  \"kbRefs\": {{ $fromAI('kbRefs', 'array de titulos de artigos da KB', 'json') }},\n  \"initialResponse\": \"{{ $fromAI('initialResponse', 'rascunho de resposta ao usuario', 'string') }}\"\n}"
+      },
+      "id": "tool-create-ticket",
+      "name": "Tool: create_ticket (Mock Webhook)",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [880, 540]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pos-processamento: extrai JSON puro do output do agente,\n// mesmo que venha cercado por texto.\nconst raw = $json.output || $json.text || '';\nlet parsed;\ntry {\n  const match = raw.match(/\\{[\\s\\S]*\\}$/);\n  parsed = JSON.parse(match ? match[0] : raw);\n} catch (e) {\n  parsed = { error: 'Falha ao parsear saida do agente', raw };\n}\nreturn [{ json: parsed }];"
+      },
+      "id": "post-process",
+      "name": "Parse JSON Final",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [620, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "respond",
+      "name": "Responder Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [880, 300]
+    }
+  ],
+  "connections": {
+    "Webhook (Novo Ticket)": {
+      "main": [[{ "node": "Normalizar Entrada", "type": "main", "index": 0 }]]
+    },
+    "Normalizar Entrada": {
+      "main": [[{ "node": "Supervisor ReAct Agent", "type": "main", "index": 0 }]]
+    },
+    "Supervisor ReAct Agent": {
+      "main": [[{ "node": "Parse JSON Final", "type": "main", "index": 0 }]]
+    },
+    "Parse JSON Final": {
+      "main": [[{ "node": "Responder Webhook", "type": "main", "index": 0 }]]
+    },
+    "Claude Sonnet 4.6 (Supervisor)": {
+      "ai_languageModel": [[{ "node": "Supervisor ReAct Agent", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Tool: classify_category": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Tool: estimate_priority": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Tool: search_knowledge_base": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Tool: draft_user_response": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Tool: create_ticket (Mock Webhook)": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Simple Vector Store (KB)": {
+      "ai_vectorStore": [[{ "node": "Tool: search_knowledge_base", "type": "ai_vectorStore", "index": 0 }]]
+    },
+    "Embeddings (OpenAI)": {
+      "ai_embedding": [[{ "node": "Simple Vector Store (KB)", "type": "ai_embedding", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "ReAct" }, { "name": "Triagem" }, { "name": "Aula TDC" }],
+  "meta": {
+    "instanceId": "tdc-agentic-ai-aula"
+  }
+}

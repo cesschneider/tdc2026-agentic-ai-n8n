@@ -1,0 +1,30 @@
+{
+  "name": "09 - Seed Employees (popula 3 perfis fakes para demo do 08)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "trigger",
+      "name": "When clicking Test workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [-200, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Popula $getWorkflowStaticData('global').employees com 3 perfis fakes.\n// Rode 1x via 'Test workflow'. Depois confira no chat do workflow 08\n// usando EID-1042 (Marina), EID-1077 (Carlos), EID-1099 (Ana).\n// Snippet completo em n8n/snippets/08-seed-employees.js\n\nconst staticData = $getWorkflowStaticData('global');\nstaticData.employees = staticData.employees || {};\nconst now = new Date().toISOString();\n\nstaticData.employees['EID-1042'] = {\n  eid: 'EID-1042',\n  name: 'Marina Souza',\n  department: 'Vendas',\n  location: 'Sao Paulo - SP',\n  preferences: { language: 'pt-BR', tone: 'informal', preferredChannel: 'chat', preferredCallbackTime: 'manha' },\n  ticketHistory: [\n    { ticketId: 'TCK-1001', category: 'Acesso', subcategory: 'VPN',     priority: 'P3', status: 'Resolved', openedAt: '2026-03-12T14:00:00Z', summary: 'VPN AnyConnect lenta apos atualizacao do Windows', url: 'https://mock-ticketing.local/tickets/TCK-1001' },\n    { ticketId: 'TCK-1018', category: 'Email',  subcategory: 'Outlook', priority: 'P3', status: 'Resolved', openedAt: '2026-03-28T10:15:00Z', summary: 'Outlook nao sincroniza calendario do Teams',         url: 'https://mock-ticketing.local/tickets/TCK-1018' },\n    { ticketId: 'TCK-1041', category: 'Acesso', subcategory: 'VPN',     priority: 'P2', status: 'Resolved', openedAt: '2026-04-15T09:12:00Z', summary: 'VPN AnyConnect login failed - reset de senha resolveu', url: 'https://mock-ticketing.local/tickets/TCK-1041' }\n  ],\n  stats: { totalTickets: 3, openTickets: 0, resolvedTickets: 3, topCategories: { 'Acesso': 2, 'Email': 1 } },\n  interactionSummary: 'Marina eh do time de Vendas em SP, com perfil reincidente em problemas de VPN AnyConnect (2 ocorrencias em 30 dias). Costuma reportar antes de reunioes externas com clientes. Prefere tom informal e respostas curtas com passo-a-passo numerado.',\n  firstSeenAt: '2026-03-12T14:00:00Z',\n  lastInteractionAt: '2026-04-15T09:12:00Z'\n};\n\nstaticData.employees['EID-1077'] = {\n  eid: 'EID-1077',\n  name: 'Carlos Mendes',\n  department: 'Engenharia',\n  location: 'Recife - PE',\n  preferences: { language: 'pt-BR', tone: 'profissional', preferredChannel: 'chat', preferredCallbackTime: 'tarde' },\n  ticketHistory: [],\n  stats: { totalTickets: 0, openTickets: 0, resolvedTickets: 0, topCategories: {} },\n  interactionSummary: 'Funcionario recem-contratado, primeiro contato com o Service Desk.',\n  firstSeenAt: now,\n  lastInteractionAt: null\n};\n\nstaticData.employees['EID-1099'] = {\n  eid: 'EID-1099',\n  name: 'Ana Carolina Lopes',\n  department: 'Financeiro',\n  location: 'Belo Horizonte - MG',\n  preferences: { language: 'pt-BR', tone: 'formal', preferredChannel: 'email', preferredCallbackTime: 'qualquer' },\n  ticketHistory: [\n    { ticketId: 'TCK-1019', category: 'Hardware', subcategory: 'Impressora', priority: 'P3', status: 'Resolved', openedAt: '2026-03-30T11:00:00Z', summary: 'Impressora HP do andar 5 sem toner',           url: 'https://mock-ticketing.local/tickets/TCK-1019' },\n    { ticketId: 'TCK-1033', category: 'Hardware', subcategory: 'Impressora', priority: 'P4', status: 'Resolved', openedAt: '2026-04-08T16:30:00Z', summary: 'Impressora apresentou erro de papel atolado', url: 'https://mock-ticketing.local/tickets/TCK-1033' }\n  ],\n  stats: { totalTickets: 2, openTickets: 0, resolvedTickets: 2, topCategories: { 'Hardware': 2 } },\n  interactionSummary: 'Ana abre tickets recorrentes para a impressora HP do andar 5. Prefere tom formal e historicamente solicita acompanhamento por email mesmo iniciando pelo chat.',\n  firstSeenAt: '2026-03-30T11:00:00Z',\n  lastInteractionAt: '2026-04-08T16:30:00Z'\n};\n\nreturn [{\n  json: {\n    seeded: 3,\n    employees: Object.keys(staticData.employees),\n    note: 'Pronto. Agora abra o chat do workflow 08 e teste com EID-1042, EID-1077 ou EID-1099.'\n  }\n}];"
+      },
+      "id": "seed",
+      "name": "Seed Employees",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [40, 300]
+    }
+  ],
+  "connections": {
+    "When clicking Test workflow": {
+      "main": [[{ "node": "Seed Employees", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "tdc-aula-seed" }]
+}

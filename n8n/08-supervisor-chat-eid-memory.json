@@ -1,0 +1,242 @@
+{
+  "name": "08 - Supervisor ReAct via Chat (memoria por EID + perfil)",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {
+          "responseMode": "responseNode",
+          "loadPreviousSession": "memory"
+        },
+        "initialMessages": "Ola! Sou o assistente de Service Desk.\nPara comecar, me informe seu EID (formato EID-1234) e em seguida descreva o problema."
+      },
+      "id": "chat-trigger",
+      "name": "Chat Trigger",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [-560, 300],
+      "webhookId": "tdc-supervisor-chat-eid"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Identify Employee — extrai EID, carrega/cria perfil persistente,\n// monta o profileContext para injetar no system prompt do agente.\n// Ver snippet completo em n8n/snippets/08-identify-employee.js.\n\nconst chatInput = $json.chatInput || '';\nconst sessionId = $json.sessionId || 'unknown-session';\nconst staticData = $getWorkflowStaticData('global');\nstaticData.sessions  = staticData.sessions  || {};\nstaticData.employees = staticData.employees || {};\n\nconst eidMatch = chatInput.match(/\\bEID[-_\\s]?(\\d{3,6})\\b/i);\nconst inMessageEid = eidMatch ? `EID-${eidMatch[1]}` : null;\nconst knownEid = staticData.sessions[sessionId] || null;\nconst eid = inMessageEid || knownEid;\n\nif (inMessageEid && inMessageEid !== knownEid) {\n  staticData.sessions[sessionId] = inMessageEid;\n}\n\nfunction newProfile(e) {\n  return {\n    eid: e,\n    name: 'Funcionario',\n    department: 'desconhecido',\n    location: '-',\n    preferences: { language: 'pt-BR', tone: 'profissional', preferredChannel: 'chat', preferredCallbackTime: 'qualquer' },\n    ticketHistory: [],\n    stats: { totalTickets: 0, openTickets: 0, resolvedTickets: 0, topCategories: {} },\n    interactionSummary: 'Primeiro contato deste funcionario com o Service Desk via chat.',\n    firstSeenAt: new Date().toISOString(),\n    lastInteractionAt: null\n  };\n}\n\nlet profile = null;\nlet needsEid = false;\nif (eid) {\n  if (!staticData.employees[eid]) staticData.employees[eid] = newProfile(eid);\n  profile = staticData.employees[eid];\n} else {\n  needsEid = true;\n}\n\nlet profileContext;\nif (needsEid) {\n  profileContext = [\n    '=== ESTADO DA CONVERSA ===',\n    'O funcionario AINDA NAO se identificou.',\n    '',\n    'INSTRUCAO OBRIGATORIA: ANTES de qualquer triagem ou chamada de tool,',\n    'pergunte o EID (formato \"EID-1234\"). Seja cordial mas objetivo.',\n    'NAO chame NENHUMA tool ate ter o EID.',\n    '=========================='\n  ].join('\\n');\n} else {\n  const recent = (profile.ticketHistory || []).slice(-3).reverse().map(t =>\n    `  - ${t.ticketId} | ${t.category}${t.subcategory ? ' > ' + t.subcategory : ''} | ${t.priority} | ${t.status} | ${(t.openedAt || '').slice(0,10)} | ${t.summary || '-'}`\n  ).join('\\n') || '  - (nenhum ticket anterior)';\n  const topCats = Object.entries(profile.stats?.topCategories || {})\n    .sort((a,b) => b[1] - a[1]).slice(0,3)\n    .map(([c,n]) => `${c} (${n}x)`).join(', ') || '-';\n  profileContext = [\n    '=== PERFIL DO FUNCIONARIO ===',\n    `EID: ${profile.eid}`,\n    `Nome: ${profile.name}`,\n    `Departamento: ${profile.department} | Local: ${profile.location}`,\n    '',\n    'Preferencias:',\n    `  - idioma: ${profile.preferences.language}`,\n    `  - tom de voz: ${profile.preferences.tone}`,\n    `  - canal preferido: ${profile.preferences.preferredChannel}`,\n    `  - melhor horario: ${profile.preferences.preferredCallbackTime}`,\n    '',\n    'Estatisticas:',\n    `  - tickets totais: ${profile.stats.totalTickets}`,\n    `  - abertos no momento: ${profile.stats.openTickets}`,\n    `  - top categorias: ${topCats}`,\n    '',\n    'Historico recente (3 ultimos):',\n    recent,\n    '',\n    'Resumo de interacoes anteriores:',\n    `  ${profile.interactionSummary}`,\n    '',\n    `Ultimo contato: ${profile.lastInteractionAt || 'primeira vez'}`,\n    `Cliente desde: ${profile.firstSeenAt?.slice(0,10) || '-'}`,\n    '',\n    'INSTRUCAO: Use TODO esse contexto para personalizar a triagem.',\n    'Se o problema atual lembrar um ticket recente, MENCIONE explicitamente',\n    '(\"vi que voce ja teve um problema parecido em DD/MM...\"). Use o tom',\n    'definido nas preferencias do funcionario.',\n    '============================='\n  ].join('\\n');\n}\n\nconst memoryKey = eid || `anon-${sessionId}`;\n\nreturn [{ json: { chatInput, sessionId, eid, needsEid, profile, profileContext, memoryKey } }];"
+      },
+      "id": "identify-employee",
+      "name": "Identify Employee",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-340, 300]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Identify Employee').item.json.chatInput }}",
+        "options": {
+          "systemMessage": "={{ $('Identify Employee').item.json.profileContext }}\n\n=== PAPEL ===\nVoce eh um Supervisor ReAct de Service Desk corporativo, conversando DIRETAMENTE com o funcionario que abriu o chamado.\n\nTom: empatico, claro, em PT-BR, primeira pessoa. Use o tom definido nas preferencias do funcionario (formal/informal/profissional).\n\n=== FLUXO ===\n1. Se needsEid (perfil ainda nao carregado): pergunte o EID e PARE — nao chame tools.\n2. Se EID conhecido e descricao minima: use as tools nesta ordem:\n   - classify_category(subject, body)\n   - estimate_priority(category, subject, body)\n   - search_knowledge_base(query) — APENAS se o problema for de TI corporativa interna (VPN, AnyConnect, Office365, acesso). Nao use para AWS/IAM/temas genericos. Query SEMPRE com texto descritivo (5+ palavras).\n   - draft_user_response(...)\n   - create_ticket(payload completo COM todos os 11 campos)\n3. Apos chamar TODAS as tools necessarias, devolva uma RESPOSTA FINAL conversacional:\n   - cumprimente pelo NOME do funcionario\n   - mencione contexto historico se aplicavel (\"vi que voce ja...\")\n   - confirme ticket (numero + URL) e SLA\n   - 1-2 dicas acionaveis\n   - convite para responder/acrescentar\n\nMemoria: voce tem acesso ao historico desta conversa E ao perfil persistente do funcionario. Use ambos para refinar a triagem.\n\nNAO emita JSON nesta resposta final ao usuario. O JSON estruturado eh entregue automaticamente em paralelo pelo node de pos-processamento.",
+          "maxIterations": 12,
+          "returnIntermediateSteps": true
+        }
+      },
+      "id": "supervisor",
+      "name": "Supervisor ReAct Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [-100, 300]
+    },
+    {
+      "parameters": {
+        "model": "claude-sonnet-4-6",
+        "options": { "temperature": 0.3, "maxTokensToSample": 1500 }
+      },
+      "id": "llm-supervisor",
+      "name": "Claude Sonnet 4.6 (Supervisor)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [-200, 540],
+      "credentials": {
+        "anthropicApi": { "id": "REPLACE_WITH_ANTHROPIC_CRED_ID", "name": "Anthropic API" }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "fromInput",
+        "sessionKey": "={{ $('Identify Employee').item.json.memoryKey }}",
+        "contextWindowLength": 6
+      },
+      "id": "memory-buffer",
+      "name": "Memoria por EID (Window Buffer)",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [-100, 540]
+    },
+    {
+      "parameters": {
+        "name": "classify_category",
+        "description": "Classifica o ticket em categoria/subcategoria. Input: { subject, body }. Output: { category, subcategory, confidence }.",
+        "workflowId": "REPLACE_WITH_CLASSIFIER_WF_ID",
+        "fields": {
+          "values": [
+            { "name": "subject", "value": "={{ $fromAI('subject', 'assunto do ticket', 'string') }}" },
+            { "name": "body",    "value": "={{ $fromAI('body', 'corpo do ticket', 'string') }}" }
+          ]
+        }
+      },
+      "id": "tool-classify",
+      "name": "Tool: classify_category",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.3,
+      "position": [60, 540]
+    },
+    {
+      "parameters": {
+        "name": "estimate_priority",
+        "description": "Estima impacto, urgencia e prioridade ITIL P1-P4. Input: { category, subject, body }. Output: { impact, urgency, priority, slaMinutes }.",
+        "workflowId": "REPLACE_WITH_PRIORITY_WF_ID",
+        "fields": {
+          "values": [
+            { "name": "category", "value": "={{ $fromAI('category', 'categoria do ticket', 'string') }}" },
+            { "name": "subject",  "value": "={{ $fromAI('subject', 'assunto', 'string') }}" },
+            { "name": "body",     "value": "={{ $fromAI('body', 'corpo do ticket', 'string') }}" }
+          ]
+        }
+      },
+      "id": "tool-priority",
+      "name": "Tool: estimate_priority",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.3,
+      "position": [200, 540]
+    },
+    {
+      "parameters": {
+        "name": "search_knowledge_base",
+        "description": "Consulta a base de conhecimento corporativa INTERNA atraves do RAG Firewall (workflow 10). SEMPRE use esta tool ANTES de propor qualquer solucao tecnica. Retorna OU { found: true, answer: <resposta baseada na KB>, source: 'kb-corporate-internal' }, OU { found: false, reason: 'out_of_scope'|'no_relevant_match', message: <razao> }. Se found:false voce DEVE recusar respostas tecnicas e escalar — NUNCA responda com seu conhecimento geral. Input OBRIGATORIO: { query: string descritiva minimo 5 palavras }. NUNCA chame com query vazia.",
+        "workflowId": "REPLACE_WITH_RAG_FIREWALL_WF_ID",
+        "fields": {
+          "values": [
+            { "name": "query", "value": "={{ $fromAI('query', 'pergunta tecnica do usuario, 5+ palavras descritivas', 'string') }}" }
+          ]
+        }
+      },
+      "id": "tool-kb",
+      "name": "Tool: search_knowledge_base",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.3,
+      "position": [340, 540]
+    },
+    {
+      "parameters": {
+        "name": "draft_user_response",
+        "description": "Gera resposta empatica em PT-BR para o usuario. Input: { author, subject, category, priority, kbContext }. Output: { responseDraft, tone }.",
+        "workflowId": "REPLACE_WITH_RESPONSE_WF_ID",
+        "fields": {
+          "values": [
+            { "name": "author",    "value": "={{ $fromAI('author', 'nome do usuario', 'string') }}" },
+            { "name": "subject",   "value": "={{ $fromAI('subject', 'assunto', 'string') }}" },
+            { "name": "category",  "value": "={{ $fromAI('category', 'categoria', 'string') }}" },
+            { "name": "priority",  "value": "={{ $fromAI('priority', 'prioridade P1-P4', 'string') }}" },
+            { "name": "kbContext", "value": "={{ $fromAI('kbContext', 'trechos da KB', 'string') }}" }
+          ]
+        }
+      },
+      "id": "tool-draft",
+      "name": "Tool: draft_user_response",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.3,
+      "position": [480, 540]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MOCK_TICKET_WEBHOOK_URL || 'http://localhost:5678/webhook/mock-ticketing' }}",
+        "name": "create_ticket",
+        "description": "Abre o ticket no sistema de ticketing (mock local). Input: payload completo de ticket. Output: { ticketId, status, url }.",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"summary\": \"{{ $fromAI('summary', 'titulo curto', 'string') }}\",\n  \"description\": \"{{ $fromAI('description', 'descricao tecnica', 'string') }}\",\n  \"category\": \"{{ $fromAI('category', 'categoria', 'string') }}\",\n  \"subcategory\": \"{{ $fromAI('subcategory', 'subcategoria', 'string') }}\",\n  \"priority\": \"{{ $fromAI('priority', 'P1|P2|P3|P4', 'string') }}\",\n  \"impact\": \"{{ $fromAI('impact', 'H|M|L', 'string') }}\",\n  \"urgency\": \"{{ $fromAI('urgency', 'H|M|L', 'string') }}\",\n  \"assigneeQueue\": \"{{ $fromAI('assigneeQueue', 'fila destino', 'string') }}\",\n  \"reporter\": \"{{ $fromAI('reporter', 'email ou EID', 'string') }}\",\n  \"kbRefs\": {{ $fromAI('kbRefs', 'titulos KB', 'json') }},\n  \"initialResponse\": \"{{ $fromAI('initialResponse', 'rascunho ao usuario', 'string') }}\"\n}"
+      },
+      "id": "tool-create-ticket",
+      "name": "create_ticket",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [620, 540]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Resumir Andamento — copia robusta do node do workflow 07.\n// Normaliza observation em 5 formatos e gera o trace humanizado.\nconst out         = $json.output || $json.text || '';\nconst steps       = $json.intermediateSteps || [];\nconst sessionId   = $('Chat Trigger').item?.json?.sessionId || 'unknown';\nconst userMessage = $('Chat Trigger').item?.json?.chatInput  || '';\n\nconst icons = {\n  classify_category:     'CAT',\n  estimate_priority:     'PRI',\n  search_knowledge_base: 'KB ',\n  draft_user_response:   'MSG',\n  create_ticket:         'NEW'\n};\n\nfunction normalize(raw) {\n  if (raw == null) return {};\n  if (typeof raw === 'object' && !Array.isArray(raw)) {\n    if (raw.json && typeof raw.json === 'object') return raw.json;\n    return raw;\n  }\n  if (Array.isArray(raw)) {\n    if (!raw.length) return {};\n    const first = raw[0];\n    return (first && first.json) ? first.json : first;\n  }\n  if (typeof raw === 'string') {\n    let s = raw.trim().replace(/^```(json)?\\s*/i, '').replace(/```\\s*$/i, '').trim();\n    try { return normalize(JSON.parse(s)); } catch (e) { /* fallthrough */ }\n    const match = s.match(/\\{[\\s\\S]*\\}/);\n    if (match) {\n      try { return normalize(JSON.parse(match[0])); } catch (e) { /* fallthrough */ }\n    }\n    return { raw: s };\n  }\n  return { raw };\n}\n\nfunction friendly(toolName, observation) {\n  const obs = normalize(observation);\n  const has = (k) => obs[k] !== undefined && obs[k] !== null && obs[k] !== '';\n  switch (toolName) {\n    case 'classify_category': {\n      if (!has('category')) return 'Classifiquei o chamado (formato de saida nao reconhecido — ver audit).';\n      const cat = obs.category;\n      const sub = obs.subcategory || '-';\n      const conf = typeof obs.confidence === 'number' ? ` (confianca ${(obs.confidence * 100).toFixed(0)}%)` : '';\n      return `Classifiquei como **${cat} > ${sub}**${conf}.`;\n    }\n    case 'estimate_priority': {\n      if (!has('priority')) return 'Estimei prioridade (formato de saida nao reconhecido — ver audit).';\n      const i = obs.impact   || '-';\n      const u = obs.urgency  || '-';\n      return `Defini prioridade **${obs.priority}** (impacto ${i} x urgencia ${u}).`;\n    }\n    case 'search_knowledge_base': {\n      const docs = obs.documents || obs.results || obs.items || (Array.isArray(obs) ? obs : []);\n      const titles = (Array.isArray(docs) ? docs : [])\n        .map(d => (d && (d.metadata?.title || d.title || d.pageContent?.split('\\n')[0])))\n        .filter(Boolean);\n      return titles.length\n        ? `Achei ${titles.length} artigo(s) na base: ${titles.map(t=>`\\`${t}\\``).join(', ')}.`\n        : 'Busquei na base de conhecimento (sem resultado direto ou formato nao reconhecido).';\n    }\n    case 'draft_user_response':\n      return has('responseDraft') || has('draft') || has('response')\n        ? 'Redigi um rascunho de resposta empatica em PT-BR.'\n        : 'Tentei redigir resposta (formato de saida nao reconhecido — ver audit).';\n    case 'create_ticket':\n      return has('ticketId')\n        ? `Abri o ticket **${obs.ticketId}** (${obs.status || 'Open'}). Acompanhe em ${obs.url || '-'}.`\n        : 'Tentei criar o ticket mas o mock nao confirmou (ver audit).';\n    default:\n      return `Executei \\`${toolName}\\`.`;\n  }\n}\n\nconst toolLines = steps.map((step, i) => {\n  const toolName = step?.action?.tool || step?.tool || 'unknown';\n  const obs      = step?.observation ?? step?.result ?? '';\n  const tag      = icons[toolName] || '*';\n  return `${i + 1}. [${tag}] ${friendly(toolName, obs)}`;\n});\n\nconst eid = $('Identify Employee').item.json.eid || 'sem-eid';\n\nconst summary = [\n  out.trim(),\n  '',\n  '---',\n  '**Andamento da triagem:**',\n  toolLines.length ? toolLines.join('\\n') : '_(sem chamadas de tools nesta interacao — apenas conversa)_',\n  '',\n  `_funcionario ${eid} • sessao ${String(sessionId).slice(0,8)} • ${steps.length} passo(s) ReAct_`\n].join('\\n');\n\nconst lastTicket = (() => {\n  const tk = [...steps].reverse().find(s => (s?.action?.tool || s?.tool) === 'create_ticket');\n  if (!tk) return null;\n  const o = normalize(tk.observation ?? tk.result);\n  return { ticketId: o.ticketId, status: o.status, url: o.url };\n})();\n\nreturn [{\n  json: {\n    output: summary,\n    audit: {\n      sessionId,\n      eid,\n      userMessage,\n      stepCount: steps.length,\n      tools: steps.map(s => ({\n        tool: s?.action?.tool || s?.tool,\n        input: s?.action?.toolInput ?? s?.input,\n        observationType: typeof (s?.observation ?? s?.result),\n        observationRawPreview: typeof (s?.observation ?? s?.result) === 'string'\n          ? String(s?.observation ?? s?.result).slice(0, 400)\n          : JSON.stringify(s?.observation ?? s?.result).slice(0, 400),\n        observationParsed: normalize(s?.observation ?? s?.result)\n      })),\n      ticket: lastTicket\n    }\n  }\n}];"
+      },
+      "id": "summarizer",
+      "name": "Resumir Andamento",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Update Profile — persiste novo ticket no perfil do funcionario,\n// atualiza stats e timestamp. Ver snippet completo em\n// n8n/snippets/08-update-profile.js (com bloco opcional de Haiku).\n\nconst ident = $('Identify Employee').item.json;\nif (!ident.eid || ident.needsEid) return [{ json: $json }];\n\nconst audit       = $json.audit || {};\nconst staticData  = $getWorkflowStaticData('global');\nstaticData.employees = staticData.employees || {};\nconst profile     = staticData.employees[ident.eid] || ident.profile;\nif (!profile) return [{ json: $json }];\n\nconst ticket = audit.ticket;\nif (ticket && ticket.ticketId) {\n  const tools = audit.tools || [];\n  const cls   = tools.find(t => t.tool === 'classify_category')?.observationParsed || {};\n  const pri   = tools.find(t => t.tool === 'estimate_priority')?.observationParsed || {};\n\n  const entry = {\n    ticketId:    ticket.ticketId,\n    category:    cls.category    || 'desconhecido',\n    subcategory: cls.subcategory || '',\n    priority:    pri.priority    || 'P3',\n    status:      ticket.status   || 'Open',\n    openedAt:    new Date().toISOString(),\n    summary:     (audit.userMessage || '').slice(0, 140),\n    url:         ticket.url      || ''\n  };\n\n  profile.ticketHistory = profile.ticketHistory || [];\n  profile.ticketHistory.push(entry);\n  if (profile.ticketHistory.length > 20) profile.ticketHistory.shift();\n\n  profile.stats = profile.stats || { totalTickets:0, openTickets:0, resolvedTickets:0, topCategories:{} };\n  profile.stats.totalTickets++;\n  profile.stats.openTickets++;\n  const catKey = entry.category;\n  profile.stats.topCategories[catKey] = (profile.stats.topCategories[catKey] || 0) + 1;\n}\n\nprofile.lastInteractionAt = new Date().toISOString();\nstaticData.employees[ident.eid] = profile;\n\nconst memoryNote = `\\n_perfil ${ident.eid} atualizado: ${profile.stats.totalTickets} ticket(s), ${profile.stats.openTickets} aberto(s)_`;\n\nreturn [{\n  json: {\n    ...$json,\n    output: ($json.output || '') + memoryNote,\n    audit: {\n      ...audit,\n      profileSnapshot: {\n        eid: profile.eid,\n        totalTickets: profile.stats.totalTickets,\n        openTickets: profile.stats.openTickets,\n        topCategories: profile.stats.topCategories,\n        lastInteractionAt: profile.lastInteractionAt,\n        ticketHistoryLength: profile.ticketHistory.length\n      }\n    }\n  }\n}];"
+      },
+      "id": "update-profile",
+      "name": "Update Profile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.output }}"
+      },
+      "id": "respond-chat",
+      "name": "Responder no Chat",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [700, 300]
+    }
+  ],
+  "connections": {
+    "Chat Trigger": {
+      "main": [[{ "node": "Identify Employee", "type": "main", "index": 0 }]]
+    },
+    "Identify Employee": {
+      "main": [[{ "node": "Supervisor ReAct Agent", "type": "main", "index": 0 }]]
+    },
+    "Supervisor ReAct Agent": {
+      "main": [[{ "node": "Resumir Andamento", "type": "main", "index": 0 }]]
+    },
+    "Resumir Andamento": {
+      "main": [[{ "node": "Update Profile", "type": "main", "index": 0 }]]
+    },
+    "Update Profile": {
+      "main": [[{ "node": "Responder no Chat", "type": "main", "index": 0 }]]
+    },
+    "Claude Sonnet 4.6 (Supervisor)": {
+      "ai_languageModel": [[{ "node": "Supervisor ReAct Agent", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Memoria por EID (Window Buffer)": {
+      "ai_memory": [[{ "node": "Supervisor ReAct Agent", "type": "ai_memory", "index": 0 }]]
+    },
+    "Tool: classify_category": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Tool: estimate_priority": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Tool: search_knowledge_base": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Simple Vector Store (KB)": {
+      "ai_vectorStore": [[{ "node": "Tool: search_knowledge_base", "type": "ai_vectorStore", "index": 0 }]]
+    },
+    "Embeddings (OpenAI)": {
+      "ai_embedding": [[{ "node": "Simple Vector Store (KB)", "type": "ai_embedding", "index": 0 }]]
+    },
+    "Tool: draft_user_response": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "create_ticket": {
+      "ai_tool": [[{ "node": "Supervisor ReAct Agent", "type": "ai_tool", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [{ "name": "tdc-aula" }, { "name": "tdc-aula-eid-memory" }]
+}

@@ -1,0 +1,15 @@
+{
+  "summary": "VPN Login Failed - usuario com reuniao em 1h",
+  "description": "Marina Souza nao consegue conectar no Cisco AnyConnect. Erro 'Login Failed' apos correta digitacao da senha. Tem reuniao com cliente externo as 10h e nao tem fallback. Cliente do AnyConnect na versao 4.10.07073 (Windows 11).",
+  "category": "Acesso",
+  "subcategory": "VPN",
+  "priority": "P2",
+  "impact": "M",
+  "urgency": "H",
+  "assigneeQueue": "L2-Conectividade",
+  "reporter": "marina.souza@empresa.com",
+  "kbRefs": [
+    "Conexao VPN Cisco AnyConnect"
+  ],
+  "initialResponse": "Ola Marina, confirmamos o recebimento do seu chamado e ele foi priorizado como P2 dado o impacto na sua reuniao das 10h. Enquanto a equipe N2 atua, tente reinstalar o certificado conforme o artigo da KB. Voltamos em 30 minutos com posicao."
+}

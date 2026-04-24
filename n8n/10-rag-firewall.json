@@ -1,0 +1,109 @@
+{
+  "name": "10 - RAG Firewall (KB strict, LLM-as-judge)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "trigger",
+      "name": "When called by another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [-540, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================================================================\n// Validate Query — primeira camada do firewall.\n// Rejeita queries vazias ou muito curtas (sintoma de hallucination do agent).\n// =====================================================================\nconst raw = $json.query || $json.input || '';\nconst q = (typeof raw === 'string' ? raw : JSON.stringify(raw)).trim();\n\nif (!q || q.length < 5) {\n  return [{ json: {\n    __halt: true,\n    found: false,\n    reason: 'invalid_query',\n    message: 'Query vazia ou muito curta. KB nao consultada.',\n    queryReceived: q\n  }}];\n}\n\n// remove sentinel sentences que o agent as vezes manda\nconst cleaned = q.replace(/^(query|busca|search)\\s*[:\\-]\\s*/i, '').trim();\n\nreturn [{ json: { query: cleaned } }];"
+      },
+      "id": "validate",
+      "name": "Validate Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-340, 300]
+    },
+    {
+      "parameters": {
+        "query": "={{ $json.query }}",
+        "options": {
+          "systemPromptTemplate": "Voce eh um especialista em TI corporativa interna deste cliente. Sua UNICA fonte de verdade eh o contexto abaixo, extraido da base de conhecimento corporativa.\n\nREGRAS ABSOLUTAS:\n1. Use APENAS o contexto. NAO use seu conhecimento geral sobre AWS, IAM, Linux, programacao, ou qualquer outro tema externo.\n2. Se o contexto NAO responder DIRETAMENTE a pergunta (ou for de outro topico, mesmo que aparentemente relacionado), responda EXATAMENTE com a string \"OUT_OF_SCOPE: <breve razao tecnica>\" e NADA MAIS. Exemplos validos:\n   - OUT_OF_SCOPE: tema sobre AWS IAM nao consta na KB corporativa interna\n   - OUT_OF_SCOPE: contexto fala sobre VPN, mas pergunta eh sobre impressora\n   - OUT_OF_SCOPE: KB nao retornou trechos relevantes\n3. NAO invente, NAO especule, NAO complete com conhecimento publico.\n4. Se a resposta vier do contexto, responda em PT-BR, claro e objetivo, e cite quais artigos foram usados (titulos).\n\n--- INICIO DO CONTEXTO ---\n{context}\n--- FIM DO CONTEXTO ---\n\nPergunta do usuario: {question}\n\nResposta (ou OUT_OF_SCOPE: <razao>):"
+        }
+      },
+      "id": "qa-chain",
+      "name": "QA Chain (strict RAG)",
+      "type": "@n8n/n8n-nodes-langchain.chainRetrievalQa",
+      "typeVersion": 1.5,
+      "position": [-100, 300]
+    },
+    {
+      "parameters": {
+        "model": "claude-haiku-4-5",
+        "options": { "temperature": 0, "maxTokensToSample": 800 }
+      },
+      "id": "llm-judge",
+      "name": "Claude Haiku 4.5 (RAG judge)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [-200, 540],
+      "credentials": {
+        "anthropicApi": { "id": "REPLACE_WITH_ANTHROPIC_CRED_ID", "name": "Anthropic API" }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "kb_retriever",
+        "toolDescription": "interno",
+        "memoryKey": "kb-store",
+        "topK": 4
+      },
+      "id": "kb-vector",
+      "name": "Simple Vector Store (KB)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.1,
+      "position": [-60, 540]
+    },
+    {
+      "parameters": {
+        "model": "text-embedding-3-small"
+      },
+      "id": "embeddings",
+      "name": "Embeddings (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.1,
+      "position": [-60, 720],
+      "credentials": {
+        "openAiApi": { "id": "REPLACE_WITH_OPENAI_CRED_ID", "name": "OpenAI API" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================================================================\n// Parse + Strict Gate — segunda camada do firewall.\n// Le a saida da QA Chain. Se o LLM-judge respondeu OUT_OF_SCOPE,\n// devolve um objeto bem definido que o agent supervisor sabe interpretar.\n// =====================================================================\nconst raw = ($json.response?.text || $json.text || $json.response || $json.answer || '').toString().trim();\nconst query = $('Validate Query').item.json.query;\n\nif (!raw) {\n  return [{ json: {\n    found: false,\n    reason: 'empty_llm_response',\n    message: 'A KB nao retornou conteudo. Tema possivelmente fora do escopo corporativo interno.',\n    query\n  }}];\n}\n\n// Sentinel detection — funciona com variantes\nconst outMatch = raw.match(/^OUT[_\\s-]?OF[_\\s-]?SCOPE\\s*[:\\-]?\\s*(.*)$/im);\nif (outMatch) {\n  return [{ json: {\n    found: false,\n    reason: 'out_of_scope',\n    message: `Tema fora do escopo da KB corporativa interna.${outMatch[1] ? ' Razao: ' + outMatch[1].trim() : ''}`,\n    query\n  }}];\n}\n\n// Sucesso — devolve a resposta gerada PELA KB (Haiku jah filtrou usando so o contexto)\nreturn [{ json: {\n  found: true,\n  answer: raw,\n  query,\n  source: 'kb-corporate-internal'\n}}];"
+      },
+      "id": "parse",
+      "name": "Parse + Strict Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [180, 300]
+    }
+  ],
+  "connections": {
+    "When called by another workflow": {
+      "main": [[{ "node": "Validate Query", "type": "main", "index": 0 }]]
+    },
+    "Validate Query": {
+      "main": [[{ "node": "QA Chain (strict RAG)", "type": "main", "index": 0 }]]
+    },
+    "QA Chain (strict RAG)": {
+      "main": [[{ "node": "Parse + Strict Gate", "type": "main", "index": 0 }]]
+    },
+    "Claude Haiku 4.5 (RAG judge)": {
+      "ai_languageModel": [[{ "node": "QA Chain (strict RAG)", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Simple Vector Store (KB)": {
+      "ai_tool": [[{ "node": "QA Chain (strict RAG)", "type": "ai_retriever", "index": 0 }]]
+    },
+    "Embeddings (OpenAI)": {
+      "ai_embedding": [[{ "node": "Simple Vector Store (KB)", "type": "ai_embedding", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": [{ "name": "tdc-aula" }, { "name": "tdc-aula-rag-firewall" }]
+}
