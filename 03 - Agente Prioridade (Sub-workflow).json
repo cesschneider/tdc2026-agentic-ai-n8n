@@ -1,0 +1,189 @@
+{
+  "name": "03 - Agente Prioridade (Sub-workflow)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "db560319-3719-4ea9-8c7d-22f38e455c35",
+      "name": "When called by Tool",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Estime a prioridade do chamado de TI abaixo aplicando a matriz Impacto × Urgência.\n\n## Matriz de prioridade\n\n| Impacto \\ Urgência | H (hoje/bloqueante) | M (até amanhã) | L (pode esperar) |\n|---------------------|---------------------|----------------|------------------|\n| H (crítico/muitos)  | **P1**              | **P2**         | **P3**           |\n| M (moderado/poucos) | **P2**              | **P3**         | **P4**           |\n| L (cosmético/1 usr) | **P3**              | **P4**         | **P4**           |\n\n## Critérios de Impacto\n- **H** — sistema de produção fora do ar; afeta 10+ usuários; bloqueia faturamento, regulatório ou cliente externo direto\n- **M** — afeta 2–9 usuários, ou 1 usuário em função crítica (vendas, financeiro, diretoria); workaround existe mas é custoso\n- **L** — afeta 1 usuário em função não-crítica; workaround simples disponível; sem deadline externo\n\n## Critérios de Urgência\n- **H** — resolução necessária hoje; deadline regulatório ou contratual; cliente externo aguardando; reunião ou entrega em < 2h\n- **M** — resolução necessária até o fim do próximo dia útil; equipe afetada mas consegue operar parcialmente\n- **L** — pode aguardar 3+ dias úteis sem impacto material ao negócio\n\n## SLA por prioridade\n| Prioridade | SLA de primeira resposta | SLA de resolução |\n|------------|--------------------------|------------------|\n| P1         | 15 min                   | 4 horas          |\n| P2         | 1 hora                   | 8 horas          |\n| P3         | 4 horas                  | 1 dia útil       |\n| P4         | 1 dia útil               | 3 dias úteis     |\n\n## Filas de atendimento por categoria\n- Hardware → `L1-Hardware`\n- Software / Licenca → `L1-Software`\n- Acesso / VPN / MFA → `L2-Identidade`\n- Rede / Conectividade → `L2-Conectividade`\n- Email → `L1-Colaboracao`\n- Seguranca → `L3-Seguranca` (sempre pelo menos P2)\n- RH / Financeiro / Facilities → `BackOffice`\n- Outros → `L1-Geral`\n\n## Exemplos de saída esperada\n\nTicket: Acesso > VPN | \"Login Failed, tenho call com cliente externo em 30min\"\n```json\n{\n  \"priority\": \"P2\",\n  \"impact\": \"M\",\n  \"urgency\": \"H\",\n  \"assigneeQueue\": \"L2-Identidade\",\n  \"sla\": \"8 horas\",\n  \"justification\": \"Usuário único bloqueado em função crítica (vendas) com deadline externo imediato — M×H = P2.\"\n}\n```\n\nTicket: Rede > Wifi | \"Internet do escritório inteiro caiu, ninguém trabalha\"\n```json\n{\n  \"priority\": \"P1\",\n  \"impact\": \"H\",\n  \"urgency\": \"H\",\n  \"assigneeQueue\": \"L2-Conectividade\",\n  \"sla\": \"4 horas\",\n  \"justification\": \"Interrupção total do escritório afeta todos os usuários de forma bloqueante agora — H×H = P1.\"\n}\n```\n\nTicket: Hardware > Impressora | \"Impressora do andar 3 não imprime, mas a do andar 4 funciona\"\n```json\n{\n  \"priority\": \"P4\",\n  \"impact\": \"L\",\n  \"urgency\": \"L\",\n  \"assigneeQueue\": \"L1-Hardware\",\n  \"sla\": \"3 dias úteis\",\n  \"justification\": \"Workaround disponível (impressora do andar 4), sem deadline crítico — L×L = P4.\"\n}\n```\n\nTicket: Seguranca > Phishing | \"Recebi e-mail suspeito com link pedindo senha\"\n```json\n{\n  \"priority\": \"P2\",\n  \"impact\": \"H\",\n  \"urgency\": \"M\",\n  \"assigneeQueue\": \"L3-Seguranca\",\n  \"sla\": \"8 horas\",\n  \"justification\": \"Risco de comprometimento de credenciais com potencial de propagação — tickets de Segurança nunca abaixo de P2.\"\n}\n```\n\n---\n\nAvalie agora:\n\nCategoria: {{ $json.category }}\nSubcategoria: {{ $json.subcategory }}\nDescrição: {{ $json.reasoning }}\nConfidence: {{ $json.confidence }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "Você é um SRE/SLA Owner sênior, conservador e consistente. Sua única responsabilidade é determinar prioridade, impacto, urgência, fila de atendimento e SLA esperado para chamados de TI. \n\nRegras absolutas:\n1. Aplique SOMENTE a matriz Impacto×Urgência fornecida — nunca invente prioridades.\n2. Tickets de Segurança NUNCA recebem prioridade abaixo de P2, independentemente de outros fatores.\n3. A `justification` deve referenciar explicitamente os valores de impacto e urgência (ex: 'M×H = P2').\n4. `assigneeQueue` deve ser exatamente um dos valores listados na tabela de filas — sem variações.\n5. `sla` deve corresponder exatamente ao SLA da tabela para a prioridade escolhida.\n6. Responda SEMPRE com JSON válido seguindo o schema — sem markdown externo, sem texto fora do JSON."
+        }
+      },
+      "id": "93517a2f-6fa8-4060-89f5-ed38a27de883",
+      "name": "Priority Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        416,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "cachedResultName": "Claude Haiku 4.5"
+        },
+        "options": {
+          "maxTokensToSample": 400,
+          "temperature": 0
+        }
+      },
+      "id": "4674692b-c7b1-4a4a-adb2-2723292fe7cd",
+      "name": "Claude Haiku 4.5",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        320,
+        112
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "myywXogoEnJmuj0y",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"priority\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"P1\",\n        \"P2\",\n        \"P3\",\n        \"P4\"\n      ],\n      \"description\": \"Prioridade calculada pela matriz Impacto × Urgência\"\n    },\n    \"impact\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"H\",\n        \"M\",\n        \"L\"\n      ],\n      \"description\": \"H = crítico/muitos usuários; M = moderado/função crítica; L = cosmético/1 usuário\"\n    },\n    \"urgency\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"H\",\n        \"M\",\n        \"L\"\n      ],\n      \"description\": \"H = hoje/bloqueante; M = até amanhã; L = pode aguardar 3+ dias\"\n    },\n    \"assigneeQueue\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"L1-Hardware\",\n        \"L1-Software\",\n        \"L2-Identidade\",\n        \"L2-Conectividade\",\n        \"L1-Colaboracao\",\n        \"L3-Seguranca\",\n        \"BackOffice\",\n        \"L1-Geral\"\n      ],\n      \"description\": \"Fila de atendimento responsável pelo chamado\"\n    },\n    \"sla\": {\n      \"type\": \"string\",\n      \"description\": \"SLA de resolução correspondente à prioridade: P1=4 horas, P2=8 horas, P3=1 dia útil, P4=3 dias úteis\"\n    },\n    \"justification\": {\n      \"type\": \"string\",\n      \"description\": \"Justificativa em 1 frase referenciando os valores de impacto e urgência usados\"\n    }\n  },\n  \"required\": [\n    \"priority\",\n    \"impact\",\n    \"urgency\",\n    \"assigneeQueue\",\n    \"sla\",\n    \"justification\"\n  ]\n}"
+      },
+      "id": "4536576d-9f55-4c74-962a-1a85874f614c",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        624,
+        112
+      ]
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -208
+      ],
+      "id": "afe8c502-ca81-423c-9b4e-49f70be8250a",
+      "name": "Manual trigger"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n    \"category\": \"Acesso\",\n    \"subcategory\": \"VPN\",\n    \"confidence\": 0.94,\n    \"reasoning\": \"Problema de autenticação na VPN com mensagem de credencial inválida — falha de acesso, não de conectividade de rede.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        112,
+        -208
+      ],
+      "id": "b76fd92d-61ef-4baf-962f-ebdd8d394323",
+      "name": "Edit Fields"
+    }
+  ],
+  "pinData": {
+    "Edit Fields": [
+      {
+        "json": {
+          "category": "Acesso",
+          "subcategory": "VPN",
+          "confidence": 0.94,
+          "reasoning": "Problema de autenticação na VPN com mensagem de credencial inválida — falha de acesso, não de conectividade de rede."
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "When called by Tool": {
+      "main": [
+        [
+          {
+            "node": "Priority Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Haiku 4.5": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Priority Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Priority Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual trigger": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Priority Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "versionId": "c1d7a9ea-ba6a-416d-a986-ac97687770cf",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d077b51bd063273002a2a1fb426a02a9547b261f516c926ce0913a9b5df7fede"
+  },
+  "id": "lQbh1eOVacy6rEJH",
+  "tags": []
+}

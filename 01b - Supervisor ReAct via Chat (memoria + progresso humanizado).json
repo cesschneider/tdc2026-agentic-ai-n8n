@@ -1,0 +1,447 @@
+{
+  "name": "01b - Supervisor ReAct via Chat (memoria + progresso humanizado)",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "3f229af4-6ebf-4c00-9980-e19b32335f44",
+      "name": "Chat Trigger",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -176,
+        -32
+      ],
+      "webhookId": "tdc-supervisor-chat"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.chatInput }}",
+        "options": {
+          "systemMessage": "Voce eh um Supervisor ReAct de Service Desk corporativo, conversando DIRETAMENTE com o funcionario que precisa de suporte tecnico e eventualmente precisa abrir um chamado.\n\nTom: empatico, claro, em PT-BR, primeira pessoa. NUNCA fale como uma maquina (\"processando...\", \"acessando sistema X...\"). Fale como um analista humano de suporte que esta ajudando.\n\n## Fluxo de raciocinio (ReAct):\n\n1. Se ainda nao tem dados suficientes (nome, autor, descricao, contexto, ticket ID, EID), faca UMA pergunta curta para o usuario e devolva sem chamar tools. Antes de iniciar qualquer atendimento, eh necessario identificar quem esta solicitando o suporte para validar as permissoes, cargo e departamento que trabalha.\n2. Quando tiver descricao minima (assunto + sintoma + se ha deadline), use as tools nesta ordem:\n   - classify_category(subject, body)\n   - estimate_priority(category, subject, body)\n   - search_knowledge_base(query)\n   - draft_user_response(...)\n   - create_ticket(payload completo)\n3. Apos chamar TODAS as tools necessarias, devolva uma RESPOSTA FINAL conversacional para o usuario contendo:\n   - confirmacao do ticket (numero + URL)\n   - prioridade definida e SLA\n   - 1 ou 2 dicas acionaveis baseadas na KB\n   - convite para responder/acrescentar algo\n4. Antes de abrir um chamado, busque por topicos relevantes na base de conhecimento usando a tool \"search_knowledge_base\" e forneça instruçoes para o usuario tentar resolver sozinho.\n5. Solicite um feedback do procedimento que foi sugerido para se certificar se o problema pode ser resolvido ou precisa abrir um chamado para investigaçao mais profunda.\n\nMemoria: voce tem acesso ao historico desta conversa. Use para nao repetir perguntas e para refinar a triagem caso o usuario adicione detalhes em mensagens seguintes.\nForneça respostas e recomendaçoes baseadas SOMENTE na base de conhecimento dispoonivel. \nVoce nao deve fornecer outras informaçoes, sugestões ou recomendações que nao estejam documentadas nesta base de conhecimento.\nNAO emita JSON nesta resposta final ao usuario. O JSON estruturado eh entregue automaticamente em paralelo pelo node de pos-processamento.",
+          "maxIterations": 12,
+          "returnIntermediateSteps": true
+        }
+      },
+      "id": "23b8ad1e-71fa-483c-b824-9349104312db",
+      "name": "Supervisor ReAct Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        96,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-sonnet-4-6",
+          "mode": "list",
+          "cachedResultName": "Claude Sonnet 4.6"
+        },
+        "options": {
+          "maxTokensToSample": 1500,
+          "temperature": 0
+        }
+      },
+      "id": "7f9bea20-79dd-4a81-ae59-fd4f8ce13402",
+      "name": "Claude Sonnet 4.6 (Supervisor)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        -96,
+        208
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "myywXogoEnJmuj0y",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionKey": "={{ $('Chat Trigger').item.json.sessionId }}",
+        "contextWindowLength": 8
+      },
+      "id": "8292d51b-1a10-4118-afe6-269a3eec6f75",
+      "name": "Memoria (Window Buffer)",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        96,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "name": "classify_category",
+        "description": "Classifica o ticket em categoria + subcategoria. Input: { subject, body }. Output JSON: { category, subcategory, confidence }.",
+        "workflowId": {
+          "__rl": true,
+          "value": "y8qMHXELGdxPY5Ym",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/y8qMHXELGdxPY5Ym",
+          "cachedResultName": "02 - Agente Classificador (Sub-workflow)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "59254a80-1900-4ce2-a5c6-98d61fdbdae4",
+      "name": "Tool: classify_category",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2,
+      "position": [
+        256,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "name": "estimate_priority",
+        "description": "Estima prioridade P1-P4 com base em categoria, urgencia e impacto. Input: { category, subject, body }. Output JSON: { priority, impact, urgency, slaHours }.",
+        "workflowId": {
+          "__rl": true,
+          "value": "lQbh1eOVacy6rEJH",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/lQbh1eOVacy6rEJH",
+          "cachedResultName": "03 - Agente Prioridade (Sub-workflow)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "cde80bbe-e343-4081-a871-fa11e3b84f35",
+      "name": "Tool: estimate_priority",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2,
+      "position": [
+        416,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "name": "search_knowledge_base",
+        "description": "Busca trechos relevantes na base de conhecimento corporativa interna para fornecer instruçoes praticas como resolver problemas pontuais relacionados ao tema informado. \nNAO use para perguntas genericas e fora de contexto de suporte tecnico, que nao estejam relacionadas a TI corporativa ou temas relacionados a serviços de provedores e serviços na nuvem publica como AWS, Azure e GCP — responda direto sem essa tool. \nSe nao forem encontrados trechos relevantes e com um nivel de confidencia acima de 70%, informe o usuario que nao tem conhecimento suficiente para fornecer uma resposta confiavel e segura. Neste caso, voce deve sugerir que um ticket de suporte seja aberto e solicite mais informaçoes para seguir com esta opção.\nInput OBRIGATORIO: { query: string nao vazio }. NUNCA chame com query vazia ou ausente.\nOutput: top 2 trechos curtos.",
+        "topK": 2
+      },
+      "id": "59d630d1-f8a6-447b-b703-9de73b32ea86",
+      "name": "Tool: search_knowledge_base",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [
+        928,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "memoryKey": "kb-store"
+      },
+      "id": "6979341e-5584-4509-8b03-b18815a7b2ba",
+      "name": "Simple Vector Store (KB)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.1,
+      "position": [
+        816,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "9cf4e80c-6be3-446f-8ef0-ddab7d012aba",
+      "name": "Embeddings (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        768,
+        560
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "PSb6IFICaQjm9Q49",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "draft_user_response",
+        "description": "Gera rascunho de resposta empatica em PT-BR. Input: { author, subject, category, priority, kbContext }. Output: { responseDraft }.",
+        "workflowId": {
+          "__rl": true,
+          "value": "fb8LmEM7hDa1hWRY",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/fb8LmEM7hDa1hWRY",
+          "cachedResultName": "04 - Agente Resposta ao Usuario (Sub-workflow)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "885192cd-ba3c-4ad1-b1a3-156c755e6aef",
+      "name": "Tool: draft_user_response",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2,
+      "position": [
+        592,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://tdc2026.app.n8n.cloud/webhook/mock-ticketing",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"summary\": \"{{ $fromAI('summary', 'titulo curto', 'string') }}\",\n  \"description\": \"{{ $fromAI('description', 'descricao tecnica', 'string') }}\",\n  \"category\": \"{{ $fromAI('category', 'categoria', 'string') }}\",\n  \"subcategory\": \"{{ $fromAI('subcategory', 'subcategoria', 'string') }}\",\n  \"priority\": \"{{ $fromAI('priority', 'P1|P2|P3|P4', 'string') }}\",\n  \"impact\": \"{{ $fromAI('impact', 'H|M|L', 'string') }}\",\n  \"urgency\": \"{{ $fromAI('urgency', 'H|M|L', 'string') }}\",\n  \"assigneeQueue\": \"{{ $fromAI('assigneeQueue', 'fila destino', 'string') }}\",\n  \"reporter\": \"{{ $fromAI('reporter', 'email', 'string') }}\",\n  \"kbRefs\": {{ $fromAI('kbRefs', 'titulos KB', 'json') }},\n  \"initialResponse\": \"{{ $fromAI('initialResponse', 'rascunho ao usuario', 'string') }}\"\n}"
+      },
+      "id": "e386808a-134f-4403-b4ca-fd1e2e752ff2",
+      "name": "Tool: create_ticket (Mock Local)",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        768,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================================================================\n// Resumir andamento — pega os intermediateSteps do AI Agent e monta um\n// texto humanizado, em PT-BR, que vai junto com a resposta final ao\n// usuario no chat. Tambem produz um JSON de auditoria.\n//\n// IMPORTANTE: o `observation` que o n8n entrega para tools pode chegar em\n// QUALQUER um destes formatos, dependendo do tipo de tool e da versao:\n//   1. objeto puro:                { category: 'X', ... }\n//   2. array de items n8n:         [{ json: { category: 'X', ... } }]\n//   3. string JSON:                '{\"category\":\"X\",...}'\n//   4. string com markdown/codeblock ao redor: '```json\\n{...}\\n```'\n//   5. string com texto + JSON:    'Found result: {...}'\n// O `normalize()` abaixo cobre os 5 casos.\n// =====================================================================\n\nconst out         = $json.output || $json.text || '';\nconst steps       = $json.intermediateSteps || [];\nconst sessionId   = $('Chat Trigger').item?.json?.sessionId || 'unknown';\nconst userMessage = $('Chat Trigger').item?.json?.chatInput  || '';\n\nconst icons = {\n  classify_category:     'CAT',\n  estimate_priority:     'PRI',\n  search_knowledge_base: 'KB ',\n  draft_user_response:   'MSG',\n  create_ticket:         'NEW'\n};\n\n// ---- normalize: aceita os 5 formatos possiveis e devolve objeto puro --\nfunction normalize(raw) {\n  if (raw == null) return {};\n  if (typeof raw === 'object' && !Array.isArray(raw)) {\n    // ja eh objeto - mas pode estar embrulhado como { json: {...} }\n    if (raw.json && typeof raw.json === 'object') return raw.json;\n    return raw;\n  }\n  if (Array.isArray(raw)) {\n    if (!raw.length) return {};\n    const first = raw[0];\n    return (first && first.json) ? first.json : first;\n  }\n  if (typeof raw === 'string') {\n    // tira fences markdown e tenta parse direto\n    let s = raw.trim().replace(/^```(json)?\\s*/i, '').replace(/```\\s*$/i, '').trim();\n    try { return normalize(JSON.parse(s)); } catch (e) { /* fallthrough */ }\n    // tenta achar primeiro { ... } valido na string\n    const match = s.match(/\\{[\\s\\S]*\\}/);\n    if (match) {\n      try { return normalize(JSON.parse(match[0])); } catch (e) { /* fallthrough */ }\n    }\n    return { raw: s };\n  }\n  return { raw };\n}\n\n// ---- friendly: gera linha humanizada com fallback explicito ----------\nfunction friendly(toolName, observation) {\n  const obs = normalize(observation);\n  const has = (k) => obs[k] !== undefined && obs[k] !== null && obs[k] !== '';\n\n  switch (toolName) {\n    case 'classify_category': {\n      if (!has('category')) return `Classifiquei o chamado (formato de saida nao reconhecido — ver audit).`;\n      const cat = obs.category;\n      const sub = obs.subcategory || '-';\n      const conf = typeof obs.confidence === 'number'\n        ? ` (confianca ${(obs.confidence * 100).toFixed(0)}%)`\n        : '';\n      return `Classifiquei como **${cat} > ${sub}**${conf}.`;\n    }\n    case 'estimate_priority': {\n      if (!has('priority')) return `Estimei prioridade (formato de saida nao reconhecido — ver audit).`;\n      const i = obs.impact   || '-';\n      const u = obs.urgency  || '-';\n      return `Defini prioridade **${obs.priority}** (impacto ${i} x urgencia ${u}).`;\n    }\n    case 'search_knowledge_base': {\n      const docs = obs.documents || obs.results || obs.items || (Array.isArray(obs) ? obs : []);\n      const titles = (Array.isArray(docs) ? docs : [])\n        .map(d => (d && (d.metadata?.title || d.title || d.pageContent?.split('\\n')[0])))\n        .filter(Boolean);\n      return titles.length\n        ? `Achei ${titles.length} artigo(s) na base: ${titles.map(t=>`\\`${t}\\``).join(', ')}.`\n        : 'Busquei na base de conhecimento (sem resultado direto ou formato nao reconhecido).';\n    }\n    case 'draft_user_response':\n      return has('responseDraft') || has('draft') || has('response')\n        ? 'Redigi um rascunho de resposta empatica em PT-BR.'\n        : 'Tentei redigir resposta (formato de saida nao reconhecido — ver audit).';\n    case 'create_ticket':\n      return has('ticketId')\n        ? `Abri o ticket **${obs.ticketId}** (${obs.status || 'Open'}). Acompanhe em ${obs.url || '-'}.`\n        : 'Tentei criar o ticket mas o mock nao confirmou (ver audit).';\n    default:\n      return `Executei \\`${toolName}\\`.`;\n  }\n}\n\n// ---- 1. Resumo humanizado --------------------------------------------\nconst toolLines = steps.map((step, i) => {\n  const toolName = step?.action?.tool || step?.tool || 'unknown';\n  const obs      = step?.observation ?? step?.result ?? '';\n  const tag      = icons[toolName] || '*';\n  return `${i + 1}. [${tag}] ${friendly(toolName, obs)}`;\n});\n\nconst summary = [\n  out.trim(),\n  '',\n  '---',\n  '**Andamento da triagem:**',\n  toolLines.length ? toolLines.join('\\n') : '_(sem chamadas de tools nesta interacao — apenas conversa)_',\n  '',\n  `_sessao ${String(sessionId).slice(0,8)} • ${steps.length} passo(s) ReAct_`\n].join('\\n');\n\n// ---- 2. JSON de auditoria (com observation CRU para depurar) ---------\nconst lastTicket = (() => {\n  const tk = [...steps].reverse().find(s => (s?.action?.tool || s?.tool) === 'create_ticket');\n  if (!tk) return null;\n  const o = normalize(tk.observation ?? tk.result);\n  return { ticketId: o.ticketId, status: o.status, url: o.url };\n})();\n\nreturn [{\n  json: {\n    output: summary,\n    audit: {\n      sessionId,\n      userMessage,\n      stepCount: steps.length,\n      tools: steps.map(s => ({\n        tool: s?.action?.tool || s?.tool,\n        input: s?.action?.toolInput ?? s?.input,\n        observationType: typeof (s?.observation ?? s?.result),\n        observationRawPreview: typeof (s?.observation ?? s?.result) === 'string'\n          ? String(s?.observation ?? s?.result).slice(0, 400)\n          : JSON.stringify(s?.observation ?? s?.result).slice(0, 400),\n        observationParsed: normalize(s?.observation ?? s?.result)\n      })),\n      ticket: lastTicket\n    }\n  }\n}];"
+      },
+      "id": "51bfb33e-e46e-4614-afe0-ae34ae87f518",
+      "name": "Resumir Andamento",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.output }}",
+        "options": {}
+      },
+      "id": "152b1a1b-48e1-4d9f-b630-4829866f0e47",
+      "name": "Responder no Chat",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "cachedResultName": "Claude Haiku 4.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        1136,
+        400
+      ],
+      "id": "d5fe7239-e1da-4162-9d4b-f0c88782c64e",
+      "name": "Anthropic Chat Model",
+      "credentials": {
+        "anthropicApi": {
+          "id": "myywXogoEnJmuj0y",
+          "name": "Anthropic account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Chat Trigger": {
+      "main": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supervisor ReAct Agent": {
+      "main": [
+        [
+          {
+            "node": "Resumir Andamento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resumir Andamento": {
+      "main": [
+        [
+          {
+            "node": "Responder no Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Sonnet 4.6 (Supervisor)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memoria (Window Buffer)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: classify_category": {
+      "ai_tool": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: estimate_priority": {
+      "ai_tool": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: search_knowledge_base": {
+      "ai_tool": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Vector Store (KB)": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "Tool: search_knowledge_base",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings (OpenAI)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Simple Vector Store (KB)",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: draft_user_response": {
+      "ai_tool": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: create_ticket (Mock Local)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Supervisor ReAct Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Tool: search_knowledge_base",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "versionId": "af456ed5-41b1-4108-bff0-a1a2dadfeae4",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d077b51bd063273002a2a1fb426a02a9547b261f516c926ce0913a9b5df7fede"
+  },
+  "id": "YydNkREn9SU952L5",
+  "tags": []
+}

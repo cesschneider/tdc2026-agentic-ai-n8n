@@ -1,0 +1,204 @@
+{
+  "name": "04 - Agente Resposta ao Usuario (Sub-workflow)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "d8a8e8a1-ca73-468b-8c23-af90dbed496b",
+      "name": "When called by Tool",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Redija um rascunho de resposta inicial em PT-BR para o usuario que abriu o chamado.\n\nRequisitos:\n- Tom cordial e profissional, no maximo 6 paragrafos curtos.\n- Confirmar entendimento do problema.\n- Explicar a categoria/prioridade atribuida (sem jargão interno).\n- Se houver kbContext, sintetizar 1-3 passos que o usuario pode tentar.\n- Definir proximos passos do time e SLA esperado:\n  P1=4h, P2=8h, P3=1 dia util, P4=3 dias uteis.\n- Encerrar com saudacao e link generico para acompanhamento.\n\nResponda APENAS com JSON: { \"responseDraft\": \"<texto>\" }\n\nDestinatario: {{ $json.author }}\nAssunto: {{ $json.subject }}\nCategoria: {{ $json.category }}\nPrioridade: {{ $json.priority }}\nContexto KB:\n{{ $json.kbContext }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "Voce eh um analista de service desk senior. Empatia primeiro, tecnica depois."
+        }
+      },
+      "id": "b4713304-e5b5-402f-b87c-068751db49f0",
+      "name": "Response Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        368,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "cachedResultName": "Claude Haiku 4.5"
+        },
+        "options": {
+          "maxTokensToSample": 1500,
+          "temperature": 0.4
+        }
+      },
+      "id": "8602c17b-a678-4b85-94d2-ecafea3df2f8",
+      "name": "Claude Sonnet 4.6",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        288,
+        48
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "myywXogoEnJmuj0y",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n\t\"responseDraft\": \"Texto resumido com a soluçao proposta com base nas informaçoes encontradas na base de conhecimento interno da empresa\"\n}"
+      },
+      "id": "45f79e67-6688-4237-88b2-0da6901ad966",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        576,
+        48
+      ]
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        -256
+      ],
+      "id": "1ff62964-8775-4948-a862-d9f359150abc",
+      "name": "Manual trigger"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "79cbcf19-0d63-4406-8af7-fd584aadaa7c",
+              "name": "author",
+              "value": "=Cesar",
+              "type": "string"
+            },
+            {
+              "id": "e8184ef9-cd69-48dc-af71-82a8b97a3fe1",
+              "name": "subject",
+              "value": "Criar usuario IAM na AWS",
+              "type": "string"
+            },
+            {
+              "id": "c31a22e0-b339-44c7-b458-f2cd549613d0",
+              "name": "category",
+              "value": "Acesso",
+              "type": "string"
+            },
+            {
+              "id": "2334523f-0d06-4edd-8034-e079c8dde577",
+              "name": "priority",
+              "value": "P4",
+              "type": "string"
+            },
+            {
+              "id": "bffc2f9c-52b2-4e86-a7c0-0aa96fa09c90",
+              "name": "kbContext",
+              "value": "Para criar usuario IAM voce precisa assumir uma role que contenha uma policy iam:CreateUser",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        128,
+        -256
+      ],
+      "id": "4ebca618-f9b0-45b6-be9e-264327f1c759",
+      "name": "Edit Fields"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When called by Tool": {
+      "main": [
+        [
+          {
+            "node": "Response Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Sonnet 4.6": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Response Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Response Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual trigger": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Response Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "07ae1d62-e16e-4b04-b338-195999ee5d8b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d077b51bd063273002a2a1fb426a02a9547b261f516c926ce0913a9b5df7fede"
+  },
+  "id": "fb8LmEM7hDa1hWRY",
+  "tags": []
+}

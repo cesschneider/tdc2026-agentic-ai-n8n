@@ -1,0 +1,236 @@
+{
+  "name": "05 - Seeder da Knowledge Base (executar uma vez)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "8d30105b-8012-458c-96f6-f0dfe5e8a58f",
+      "name": "Trigger Manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lista de artigos sinteticos da KB para popular o vector store.\n// Em producao, esta etapa viria de Confluence/Notion/SharePoint.\nconst docs = [\n  { title: 'Reset de senha corporativa', url: 'https://wiki.empresa.com/kb/reset-senha', body: 'Para resetar sua senha acesse https://senha.empresa.com, clique em Esqueci minha senha, informe o e-mail corporativo e siga as instrucoes do e-mail. O token expira em 15 minutos.' },\n  { title: 'Conexao VPN Cisco AnyConnect', url: 'https://wiki.empresa.com/kb/vpn', body: 'A VPN corporativa usa Cisco AnyConnect. Servidor: vpn.empresa.com. Em caso de erro Login Failed verifique se o MFA esta sincronizado e tente reinstalar o certificado.' },\n  { title: 'Solicitacao de notebook novo', url: 'https://wiki.empresa.com/kb/equipamento-novo', body: 'Solicitacoes de notebook novo precisam de aprovacao do gestor direto e seguem catalogo padrao. Prazo de entrega: 10 dias uteis. Use o formulario IT-EQ-001.' },\n  { title: 'Reembolso de despesas corporativas', url: 'https://wiki.empresa.com/kb/reembolso', body: 'Reembolsos sao submetidos no Concur ate o dia 25 de cada mes, com comprovantes em PDF. Aprovacao do gestor obrigatoria acima de R$ 200.' },\n  { title: 'Holerite e folha de pagamento', url: 'https://wiki.empresa.com/kb/holerite', body: 'O holerite eh disponibilizado no portal do colaborador no 5o dia util. Em caso de divergencias contate o RH via Service Desk com categoria RH > Folha.' },\n  { title: 'Instalacao do Microsoft 365', url: 'https://wiki.empresa.com/kb/m365', body: 'Para instalar o Office 365 use o portal portal.office.com com credenciais corporativas. A licenca eh atribuida automaticamente. Em caso de bloqueio, abra ticket categoria Software > Licenca.' },\n  { title: 'Permissao de acesso a sistemas internos', url: 'https://wiki.empresa.com/kb/acesso-sistemas', body: 'Solicitacoes de acesso a SAP, Salesforce, Power BI, Confluence e Jira passam por aprovacao do gestor e Compliance. SLA padrao P3 (1 dia util).' },\n  { title: 'Problemas com WiFi corporativo', url: 'https://wiki.empresa.com/kb/wifi', body: 'A rede WiFi corporativa eh CORP-EMP. Caso nao conecte, esqueca a rede, reinicie o adaptador e use suas credenciais de dominio. Se persistir, abra ticket categoria Rede > WiFi.' }\n];\nreturn docs.map(d => ({ json: { pageContent: `${d.title}\\n\\n${d.body}`, metadata: { title: d.title, url: d.url } } }));"
+      },
+      "id": "4d01b810-0716-4689-9ffb-6007263f7c69",
+      "name": "Documentos da KB",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -48,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "memoryKey": "kb-store"
+      },
+      "id": "d469fca1-ce3a-495d-bcac-7be89911fc93",
+      "name": "Inserir no Simple Vector Store",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.1,
+      "position": [
+        192,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "8121ada7-d236-4f90-921b-3758b5f7e977",
+      "name": "Embeddings (OpenAI)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        192,
+        96
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "PSb6IFICaQjm9Q49",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "e2a0d7c9-b626-4b2e-b7bf-c9cc9a30d66f",
+      "name": "Recursive Text Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        528,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "c159777d-f930-4ace-a8fe-d6200d22fe18",
+      "name": "Default Data Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1,
+      "position": [
+        368,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "specificFile",
+        "fileToWatch": {
+          "__rl": true,
+          "value": "1akZ16OiM3jZbn7gu-w8M9vY4x5q3lyxBLf9uuCN9ZKM",
+          "mode": "list",
+          "cachedResultName": "TDC - Base de Conhecimento TI",
+          "cachedResultUrl": "https://docs.google.com/document/d/1akZ16OiM3jZbn7gu-w8M9vY4x5q3lyxBLf9uuCN9ZKM/edit?usp=drivesdk"
+        }
+      },
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        -208
+      ],
+      "id": "8aff71ed-a3fd-4bb8-a8c3-d453919fc39c",
+      "name": "Google Drive Trigger",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "PWJzwmEdgRv9NiU4",
+          "name": "Google Drive OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "={{ $json.id }}"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        -48,
+        -208
+      ],
+      "id": "955e93c4-9139-4042-ac9a-5250adfc75c0",
+      "name": "Get a document",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "iVS3HjLUYJ0NQsIX",
+          "name": "Google Docs account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Trigger Manual": {
+      "main": [
+        [
+          {
+            "node": "Documentos da KB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Documentos da KB": {
+      "main": [
+        [
+          {
+            "node": "Inserir no Simple Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings (OpenAI)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Inserir no Simple Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Inserir no Simple Vector Store",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recursive Text Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Default Data Loader",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get a document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document": {
+      "main": [
+        [
+          {
+            "node": "Inserir no Simple Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "versionId": "fb13976c-fba7-4eda-b73e-8df17933b08b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d077b51bd063273002a2a1fb426a02a9547b261f516c926ce0913a9b5df7fede"
+  },
+  "id": "Ekbd0yIFrzL344Te",
+  "tags": []
+}

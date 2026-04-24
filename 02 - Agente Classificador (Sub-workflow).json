@@ -1,0 +1,192 @@
+{
+  "name": "02 - Agente Classificador (Sub-workflow)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "8886425e-73ef-4cb5-9157-7ef72dbef2a0",
+      "name": "When called by Tool",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -304,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Classifique o ticket abaixo em UMA categoria e UMA subcategoria.\n\n## Taxonomia de categorias\n\n| Categoria   | Subcategorias válidas |\n|-------------|-----------------------|\n| Hardware     | Notebook, Monitor, Impressora, Periferico, Mobile, Outro-HW |\n| Software     | Instalacao, Licenca, Erro-Aplicativo, Atualizacao, Outro-SW |\n| Acesso       | Senha, VPN, MFA, Permissao-Sistema, SSO, Outro-Acesso |\n| Rede         | Wifi, Ethernet, VPN-Conectividade, Firewall, DNS, Outro-Rede |\n| Email        | Outlook, Gmail, Spam, Anexo, Calendario, Outro-Email |\n| RH           | Ferias, Beneficios, Holerite, Admissao, Demissao, Outro-RH |\n| Financeiro   | Reembolso, Cartao-Corporativo, Nota-Fiscal, Outro-Fin |\n| Facilities   | Sala, Ar-Condicionado, Estacionamento, Limpeza, Outro-Fac |\n| Seguranca    | Phishing, Dispositivo-Perdido, Acesso-Indevido, Outro-Seg |\n| Outros       | Nao-Categorizado |\n\n## Regras\n- Escolha a categoria MAIS específica possível.\n- Se VPN aparece como problema de acesso (login, senha, MFA) → categoria Acesso, subcategoria VPN.\n- Se VPN aparece como problema de conectividade (túnel cai, latência, rota) → categoria Rede, subcategoria VPN-Conectividade.\n- `confidence` é sua autoavaliação honesta: 0.9+ = certeza, 0.7-0.9 = provável, abaixo de 0.7 = ambíguo.\n- Quando ambíguo entre duas categorias, escolha a de maior impacto operacional.\n\n## Exemplos de saída esperada\n\nTicket: \"Cisco AnyConnect pede senha mas não aceita minha senha normal\"\n```json\n{\n  \"category\": \"Acesso\",\n  \"subcategory\": \"VPN\",\n  \"confidence\": 0.95,\n  \"reasoning\": \"Problema de autenticação na VPN — falha de credencial, não de conectividade de rede.\"\n}\n```\n\nTicket: \"Meu notebook não liga após queda de energia ontem\"\n```json\n{\n  \"category\": \"Hardware\",\n  \"subcategory\": \"Notebook\",\n  \"confidence\": 0.97,\n  \"reasoning\": \"Falha física em equipamento após evento elétrico.\"\n}\n```\n\nTicket: \"Não consigo abrir o Excel, aparece erro de licença\"\n```json\n{\n  \"category\": \"Software\",\n  \"subcategory\": \"Licenca\",\n  \"confidence\": 0.93,\n  \"reasoning\": \"Aplicativo abre mas bloqueia por expiração/ausência de licença ativa.\"\n}\n```\n\nTicket: \"Recebi um e-mail suspeito pedindo minha senha do sistema\"\n```json\n{\n  \"category\": \"Seguranca\",\n  \"subcategory\": \"Phishing\",\n  \"confidence\": 0.91,\n  \"reasoning\": \"Relato claro de tentativa de phishing — prioridade de segurança sobre categoria de acesso.\"\n}\n```\n\n---\n\nClassifique agora:\n\nAssunto: {{ $json.subject }}\nDescrição: {{ $json.body }}\n",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "Você é um classificador determinístico de tickets de TI de nível sênior. Sua única função é categorizar chamados com precisão máxima usando a taxonomia fornecida. \n\nRegras absolutas:\n\n1. Responda SEMPRE com JSON válido seguindo o schema exato — sem markdown externo, sem texto fora do JSON.\n2. Use APENAS categorias e subcategorias da taxonomia. Nunca invente novas.\n3. O campo `reasoning` é obrigatório e deve ter no máximo 1 frase explicando a escolha.\n4. Seja conservador com `confidence`: prefira 0.75 honesto a 0.99 inflado.\n5. Em caso de ambiguidade real (ex.: problema pode ser Acesso ou Rede), escolha pela causa raiz mais provável e reduza confidence para 0.65-0.75.\n6. Se nao conseguir classificar o ticket com precisao, responda com os campos obrigatorios mesmo assim preenchendo categorias e subcategorias como \"Nao identificado\", confidence = 0 e uma justificativa no campo \"reasoning\""
+        }
+      },
+      "id": "b8433e49-7713-4871-b6b5-0eba636575c6",
+      "name": "Classifier Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        128,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "cachedResultName": "Claude Haiku 4.5"
+        },
+        "options": {
+          "maxTokensToSample": 512,
+          "temperature": 0
+        }
+      },
+      "id": "e250696a-32b8-4d60-8a3b-a7050abe25ad",
+      "name": "Claude Haiku 4.5",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        48,
+        160
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "myywXogoEnJmuj0y",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"category\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Hardware\",\n        \"Software\",\n        \"Acesso\",\n        \"Rede\",\n        \"Email\",\n        \"RH\",\n        \"Financeiro\",\n        \"Facilities\",\n        \"Seguranca\",\n        \"Outros\"\n      ],\n      \"description\": \"Categoria principal do ticket\"\n    },\n    \"subcategory\": {\n      \"type\": \"string\",\n      \"description\": \"Subcategoria específica dentro da categoria principal\"\n    },\n    \"confidence\": {\n      \"type\": \"number\",\n      \"minimum\": 0,\n      \"maximum\": 1,\n      \"description\": \"Grau de certeza da classificação: 0.9+ certeza, 0.7-0.9 provável, <0.7 ambíguo\"\n    },\n    \"reasoning\": {\n      \"type\": \"string\",\n      \"description\": \"Justificativa em 1 frase para a escolha de categoria/subcategoria\"\n    }\n  },\n  \"required\": [\n    \"category\",\n    \"subcategory\",\n    \"confidence\",\n    \"reasoning\"\n  ]\n}"
+      },
+      "id": "44a75a65-f685-409a-a84e-32870c0415c6",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        320,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"subject\": \"falha na conexao VPN\",\n  \"body\": \"nao consigo conectar na rede privada de empresa, aparece uma mensagem de credencial invalida.\"\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -112,
+        -176
+      ],
+      "id": "4ca8dbcb-60cf-4cd4-9e8d-bd0a889f6533",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -304,
+        -176
+      ],
+      "id": "4119f3aa-cdfd-41b4-aa43-c73cd121824b",
+      "name": "When clicking ‘Execute workflow’"
+    }
+  ],
+  "pinData": {
+    "Edit Fields": [
+      {
+        "json": {
+          "subject": "falha na conexao VPN",
+          "body": "nao consigo conectar na rede privada de empresa, aparece uma mensagem de credencial invalida."
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "When called by Tool": {
+      "main": [
+        [
+          {
+            "node": "Classifier Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Haiku 4.5": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Classifier Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Classifier Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classifier Agent": {
+      "main": [
+        []
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Classifier Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "versionId": "89b36fb0-448c-48cc-a0d1-65cb964f581f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d077b51bd063273002a2a1fb426a02a9547b261f516c926ce0913a9b5df7fede"
+  },
+  "id": "y8qMHXELGdxPY5Ym",
+  "tags": []
+}

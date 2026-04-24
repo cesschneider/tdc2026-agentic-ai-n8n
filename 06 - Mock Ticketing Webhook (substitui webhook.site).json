@@ -1,0 +1,103 @@
+{
+  "name": "06 - Mock Ticketing Webhook (substitui webhook.site)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mock-ticketing",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "455c737e-57d0-41f7-8611-785c0c9709a0",
+      "name": "Webhook Mock /mock-ticketing",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        -32
+      ],
+      "webhookId": "976da26b-f4d5-4032-acfe-36724559e9e7"
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================================================================\n// Mock Ticketing System — substitui webhook.site para a aula.\n//\n// Recebe o body que o Tool: create_ticket envia (10 campos esperados),\n// valida cada um, registra erros estruturados e devolve a resposta\n// no formato que o Supervisor ReAct espera: { ticketId, status, url }.\n//\n// Persistencia leve: usa workflow static data para guardar o contador\n// e o historico das ultimas 50 chamadas (para inspecao didatica).\n// =====================================================================\n\nconst body = $json.body || $json;\nconst now = new Date();\n\n// ---- 1. Campos esperados (mesmos do create_ticket no workflow 01) ----\nconst expected = [\n  { field: 'summary',         type: 'string',  required: true  },\n  { field: 'description',     type: 'string',  required: true  },\n  { field: 'category',        type: 'string',  required: true  },\n  { field: 'subcategory',     type: 'string',  required: false },\n  { field: 'priority',        type: 'enum',    required: true,  values: ['P1','P2','P3','P4'] },\n  { field: 'impact',          type: 'enum',    required: true,  values: ['H','M','L']        },\n  { field: 'urgency',         type: 'enum',    required: true,  values: ['H','M','L']        },\n  { field: 'assigneeQueue',   type: 'string',  required: true  },\n  { field: 'reporter',        type: 'string',  required: true  },\n  { field: 'kbRefs',          type: 'array',   required: false },\n  { field: 'initialResponse', type: 'string',  required: true  }\n];\n\n// ---- 2. Validacao ---------------------------------------------------\nconst issues = [];\nfor (const spec of expected) {\n  const v = body[spec.field];\n  const empty = v === undefined || v === null || v === '';\n  if (empty) {\n    if (spec.required) issues.push({ field: spec.field, code: 'missing', message: 'campo obrigatorio ausente ou vazio' });\n    continue;\n  }\n  if (spec.type === 'array' && !Array.isArray(v)) {\n    issues.push({ field: spec.field, code: 'wrong_type', message: 'esperava array', got: typeof v });\n  }\n  if (spec.type === 'enum' && !spec.values.includes(String(v))) {\n    issues.push({ field: spec.field, code: 'invalid_value', message: `valor invalido (esperado: ${spec.values.join('|')})`, got: v });\n  }\n}\n\n// ---- 3. SLA por prioridade (regra ITIL classica) --------------------\nconst slaTable = {\n  P1: { responseMinutes:  15, resolutionHours:   4 },\n  P2: { responseMinutes:  30, resolutionHours:   8 },\n  P3: { responseMinutes: 120, resolutionHours:  24 },\n  P4: { responseMinutes: 480, resolutionHours:  72 }\n};\nconst sla = slaTable[body.priority] || slaTable.P3;\nconst respondBy = new Date(now.getTime() + sla.responseMinutes * 60_000).toISOString();\nconst resolveBy = new Date(now.getTime() + sla.resolutionHours * 3_600_000).toISOString();\n\n// ---- 4. Persistencia leve (counter + historico ultimas 50) ----------\nconst staticData = $getWorkflowStaticData('global');\nstaticData.counter = (staticData.counter || 1041) + 1;\nstaticData.history = staticData.history || [];\n\nconst ticketId = `TCK-${staticData.counter.toString().padStart(4, '0')}`;\nconst status   = issues.length === 0 ? 'Open' : 'OpenWithWarnings';\nconst url      = `https://mock-ticketing.local/tickets/${ticketId}`;\n\nconst response = {\n  // ---- contrato esperado pelo Supervisor (NAO mexer nos 3 primeiros) ----\n  ticketId,\n  status,\n  url,\n\n  // ---- enriquecimentos uteis para o agente / log -----------------------\n  createdAt:        now.toISOString(),\n  receivedFields:   Object.keys(body),\n  validation:       { ok: issues.length === 0, issues },\n  sla:              { priority: body.priority || 'P3', respondBy, resolveBy },\n  echo:             body,\n  meta:             { mock: true, source: 'n8n-mock-ticketing-06', counter: staticData.counter }\n};\n\nstaticData.history.unshift({ ts: response.createdAt, ticketId, status, summary: body.summary, priority: body.priority });\nif (staticData.history.length > 50) staticData.history.length = 50;\n\nreturn [{ json: response }];"
+      },
+      "id": "4518af6b-b89b-46e4-aa28-af64379f6fbe",
+      "name": "Mock: gerar ticketId + validar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 201,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "X-Mock-Ticketing",
+                "value": "true"
+              },
+              {
+                "name": "X-Ticket-Id",
+                "value": "={{ $json.ticketId }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "af238b47-3737-413c-914b-c5fba097ecc2",
+      "name": "Responder 201 Created",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        384,
+        -32
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Mock /mock-ticketing": {
+      "main": [
+        [
+          {
+            "node": "Mock: gerar ticketId + validar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock: gerar ticketId + validar": {
+      "main": [
+        [
+          {
+            "node": "Responder 201 Created",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "versionId": "cf941b0a-f04f-44c2-ad62-2559096ea364",
+  "meta": {
+    "instanceId": "d077b51bd063273002a2a1fb426a02a9547b261f516c926ce0913a9b5df7fede"
+  },
+  "id": "DFnrk7hC3NBO3oyX",
+  "tags": []
+}
